@@ -81,6 +81,14 @@ function dataPath(file) {
     return `${prefix}/${diwanId}/${file}`;
 }
 
+function escapeHtml(s) {
+    return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
 function closeAllMenus() {
     if (navMenu) navMenu.classList.remove('active');
     if (hamburger) {
@@ -145,7 +153,7 @@ function updatePositionDisplay() {
 }
 
 // ============================================================
-// HOLY NAME STYLING — Whole-Word Matching
+// HOLY NAME STYLING — Whole-Word Matching (Map-optimized)
 // ============================================================
 
 const NAME_GROUPS = [
@@ -156,42 +164,30 @@ const NAME_GROUPS = [
     { class: 'holy-name-muhammad', names: ["مُحَمَّدٌ", "مُحَمَّدٍ", "مُحَمَّدًا", "مُحَمَّدُ", "مُحَمَّدِ", "طَهَ", "طَاهَ", "الْمُصْطَفَى", "الْمُخْتَارُ", "الْأَمِينُ", "الْمَأْمُونُ", "الْمَاحِي", "الْمَحْمُودُ", "أَبُو الْقَاسِمِ", "الْهَاشِمِيُّ", "عَبْدُ اللهِ", "السِّرَاجُ", "الْمُقَفَّى", "الْمُنْحَمِنَّا", "عَبْدُ الْإِلَهِ", "حَبِيبُ اللهِ", "أَمِينُ اللهِ", "الْمَنْصُورُ", "الْإِمَامُ الْهَاشِمِيُّ", "الصَّادِقُ الْمَصْدُوقُ", "الْهَادِي", "هَادِي الْبَرِيَّةِ", "خَيْرُ النَّاسِ", "خَيْرُ الْأَنَامِ", "خَيْرُ الْعَالَمِينَ", "خَيْرُ الْوَرَى", "خَيْرُ الْخَلاَئِقِ", "كَنْزُ الْبَرَايَا", "الشَّفِيعُ", "بَشِيرٌ نَذِيرٌ", "الْمُنْذِرُ الْمُبَشِّرُ", "الْقَرْمُ", "مَاحِ", "مَاحِي"] }
 ];
 
-const ALL_NAMES = [];
-NAME_GROUPS.forEach(group => {
-    group.names.forEach(name => {
-        ALL_NAMES.push({ text: name, class: group.class });
-    });
-});
-ALL_NAMES.sort((a, b) => b.text.length - a.text.length);
-
 function stripDiacritics(str) {
     return str.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '');
 }
 
-const PROCESSED_NAMES = ALL_NAMES.map(item => ({
-    stripped: stripDiacritics(item.text),
-    class: item.class
-}));
+// Build the lookup Map ONCE at load — O(1) per word instead of O(n) .find()
+const NAME_MAP = new Map();
+NAME_GROUPS.forEach(group => {
+    group.names.forEach(name => {
+        const key = stripDiacritics(name);
+        if (!NAME_MAP.has(key)) NAME_MAP.set(key, group.class);
+    });
+});
 
-function applyHolySpans(text, theme) {
+function applyHolySpans(text) {
     if (!text) return "";
     const tokens = text.split(/(\s+)/);
 
     return tokens.map(token => {
         if (/^\s+$/.test(token)) return token;
         const cleanWord = stripDiacritics(token).replace(/[،,.:؛"“”()]/g, "");
-        const match = PROCESSED_NAMES.find(n => n.stripped === cleanWord);
-
-        if (match) {
-            return `<span class="${match.class}" data-theme="${theme}">${token}</span>`;
-        }
+        const cls = NAME_MAP.get(cleanWord);
+        if (cls) return `<span class="${cls}">${token}</span>`;
         return token;
     }).join("");
-}
-
-function updateHolyNamesForTheme() {
-    const currentTheme = document.documentElement.getAttribute('data-theme');
-    document.querySelectorAll('.holy-name-allah, .holy-name-muhammad, .holy-name-ahmad, .holy-name-rasool, .holy-name-nabi').forEach(name => name.setAttribute('data-theme', currentTheme));
 }
 
 // ===== Fetching & Loading (With In-Memory Cache) =====
@@ -258,30 +254,53 @@ function updateNavbarWithBothTitles() {
     `;
 }
 
-// ===== Render (Single-String Injection) =====
+// ===== Render (Paint plain → swap in highlighted) =====
+let renderToken = 0;
+
 function renderCurrentChapter() {
-    if (!versesContainer || !currentChapter) return;
-    if (!currentChapter.huruf || !Array.isArray(currentChapter.huruf)) return;
+    if (!versesContainer || !currentChapter?.huruf) return;
+    if (!Array.isArray(currentChapter.huruf)) return;
 
-    const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
-    
-    // Build the entire HTML string first
-    const html = currentChapter.huruf.map(verse => {
-        if (!Array.isArray(verse) || verse.length < 2) return '';
-        return `<div class="verse-item">
-                  <div class="verse-line">${applyHolySpans(verse[0], currentTheme)}</div>
-                  <div class="verse-line">${applyHolySpans(verse[1], currentTheme)}</div>
-                </div>`;
-    }).join("");
+    const token = ++renderToken;
+    const verses = currentChapter.huruf;
 
-    // Apply it all at once
-    versesContainer.innerHTML = html;
+    // ---- 1. Paint PLAIN text immediately ----
+    const plainParts = [];
+    for (const v of verses) {
+        if (!Array.isArray(v) || v.length < 2) continue;
+        plainParts.push(
+            `<div class="verse-item">` +
+              `<div class="verse-line">${escapeHtml(v[0])}</div>` +
+              `<div class="verse-line">${escapeHtml(v[1])}</div>` +
+            `</div>`
+        );
+    }
+    versesContainer.innerHTML = plainParts.join('');
+
+    // ---- 2. Highlight AFTER first paint, then swap in ----
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (token !== renderToken) return;   // stale render, discard
+
+        const htmlParts = [];
+        for (const v of verses) {
+            if (!Array.isArray(v) || v.length < 2) continue;
+            htmlParts.push(
+                `<div class="verse-item">` +
+                  `<div class="verse-line">${applyHolySpans(v[0])}</div>` +
+                  `<div class="verse-line">${applyHolySpans(v[1])}</div>` +
+                `</div>`
+            );
+        }
+
+        versesContainer.innerHTML = htmlParts.join('');
+    }));
 }
 
 function updateProgress() {
     if (!progressBar || totalChapters === 0) return;
     progressBar.style.width = `${((chapterIndex + 1) / totalChapters) * 100}%`;
 }
+
 function updateNavigation() {
     if (prevChapter) prevChapter.disabled = chapterIndex <= 0;
     if (nextChapter) nextChapter.disabled = totalChapters === 0 || chapterIndex >= totalChapters - 1;
@@ -327,7 +346,7 @@ themeBtns.forEach(btn => btn.addEventListener('click', () => {
     document.documentElement.setAttribute('data-theme', btn.dataset.theme);
     localStorage.setItem('theme', btn.dataset.theme);
     themeBtns.forEach(b => b.classList.remove('active')); btn.classList.add('active');
-    updateHolyNamesForTheme(); closeAllMenus();
+    closeAllMenus();
 }));
 
 fontBtns.forEach(btn => btn.addEventListener('click', () => {
@@ -374,11 +393,19 @@ window.addEventListener('pagehide', saveScrollPosition);
 window.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveScrollPosition(); });
 
 document.addEventListener('DOMContentLoaded', () => {
+    // 1. Standard Web Browser Back Button (for testing in Chrome)
     window.history.pushState({ page: 'verses' }, '', window.location.href);
     window.addEventListener('popstate', () => {
         window.location.href = `chapter-index.html?diwan=${diwanId}`;
     });
-    
+
+    // 2. Capacitor Native Android Hardware Back Button
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+        window.Capacitor.Plugins.App.addListener('backButton', ({ canGoBack }) => {
+            window.location.href = `chapter-index.html?diwan=${diwanId}`;
+        });
+    }
+
     document.querySelectorAll('.nav-menu a').forEach(link => {
         if (link.getAttribute('href') === '../index.html' || link.dataset.i18n === 'nav.home') {
             link.addEventListener('click', () => {
@@ -396,7 +423,7 @@ if (rateAppBtn) {
     rateAppBtn.addEventListener('click', async (e) => {
         e.preventDefault();
         if (typeof closeAllMenus === 'function') closeAllMenus();
-        const packageId = 'com.yourname.diwan'; 
+        const packageId = 'com.khodimuldiwan.diwan'; 
         if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
             try {
                 await window.Capacitor.Plugins.App.openUrl({ url: `market://details?id=${packageId}&showAllReviews=true` });

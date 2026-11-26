@@ -1,0 +1,82 @@
+name: Release & Publish Version
+
+on:
+  push:
+    tags:
+      - 'v*' # Triggers only when you push a tag like v1.0.0
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  publish-version:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read version from package.json
+        id: pkg
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Verify tag matches package.json
+        run: |
+          TAG="${GITHUB_REF#refs/tags/v}"
+          if [ "$TAG" != "${{ steps.pkg.outputs.version }}" ]; then
+            echo "::error::Tag v$TAG does not match package.json version ${{ steps.pkg.outputs.version }}"
+            exit 1
+          fi
+
+      - name: Write version.json
+        run: |
+          cat > version.json <<EOF
+          {
+            "version": "${{ steps.pkg.outputs.version }}",
+            "releasedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          EOF
+
+      - name: Commit version.json back to main
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout main
+          git add version.json
+          git commit -m "chore: publish version ${{ steps.pkg.outputs.version }}" || echo "no changes"
+          git push origin main
+
+  deploy-pages:
+    needs: publish-version
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Prepare Pages artifact
+        run: |
+          mkdir -p public/www
+          cp version.json public/www/version.json
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

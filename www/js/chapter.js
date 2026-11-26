@@ -427,8 +427,18 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('popstate', () => {
         window.location.href = `../index.html`;
     });
+
+    // Capacitor Native Android Hardware Back Button
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+        window.Capacitor.Plugins.App.addListener('backButton', ({ canGoBack }) => {
+            // Go to the Home page (index.html is one folder up from html/chapter-index.html)
+            window.location.href = `../index.html`;
+        });
+    }
     loadChapters();
 });
+
+
 
 // ===== RATE APP LOGIC =====
 const rateAppBtn = document.getElementById('rateAppBtn');
@@ -443,7 +453,7 @@ if (rateAppBtn) {
         }
 
         // Your unique Android package ID (from Capacitor config)
-        const packageId = 'com.yourname.diwan'; 
+        const packageId = 'com.khodimuldiwan.diwan'; 
         
         // 1. Try to use Capacitor Native App Launcher (For Android App)
         if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
